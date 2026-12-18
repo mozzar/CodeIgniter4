@@ -16,6 +16,7 @@ namespace CodeIgniter\Commands\Database;
 use CodeIgniter\CLI\BaseCommand;
 use CodeIgniter\CLI\CLI;
 use CodeIgniter\Database\BaseConnection;
+use CodeIgniter\Database\Exceptions\DatabaseException;
 use CodeIgniter\Database\TableName;
 use CodeIgniter\Exceptions\InvalidArgumentException;
 use Config\Database;
@@ -234,15 +235,34 @@ class ShowTableInfo extends BaseCommand
 
         $this->removeDBPrefix();
 
-        foreach ($tables as $id => $tableName) {
-            $table = $this->db->protectIdentifiers($tableName);
-            $db    = $this->db->query("SELECT * FROM {$table}");
+        $rowId = 0;
+
+        foreach ($tables as $tableName) {
+            try {
+                $table  = $this->db->protectIdentifiers($tableName);
+                $result = $this->db->query("SELECT * FROM {$table}");
+            } catch (DatabaseException $e) {
+                // Table may have been dropped after listTables() (parallel workers).
+                if (! $this->isMissingTableException($e)) {
+                    throw $e;
+                }
+
+                CLI::error("Unable to read table \"{$tableName}\": " . $e->getMessage());
+
+                continue;
+            }
+
+            if ($result === false) {
+                CLI::error("Unable to read table \"{$tableName}\".");
+
+                continue;
+            }
 
             $this->tbody[] = [
-                $id + 1,
+                ++$rowId,
                 $tableName,
-                $db->getNumRows(),
-                $db->getFieldCount(),
+                $result->getNumRows(),
+                $result->getFieldCount(),
             ];
         }
 
@@ -253,6 +273,18 @@ class ShowTableInfo extends BaseCommand
         }
 
         return $this->tbody;
+    }
+
+    private function isMissingTableException(DatabaseException $exception): bool
+    {
+        $message = strtolower($exception->getMessage());
+
+        return str_contains($message, "doesn't exist")
+            || str_contains($message, 'does not exist')
+            || str_contains($message, 'no such table')
+            || str_contains($message, 'invalid object name')
+            || str_contains($message, 'undefined table')
+            || str_contains($message, 'base table or view not found');
     }
 
     /**
