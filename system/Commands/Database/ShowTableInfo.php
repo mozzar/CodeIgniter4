@@ -16,7 +16,6 @@ namespace CodeIgniter\Commands\Database;
 use CodeIgniter\CLI\BaseCommand;
 use CodeIgniter\CLI\CLI;
 use CodeIgniter\Database\BaseConnection;
-use CodeIgniter\Database\Exceptions\DatabaseException;
 use CodeIgniter\Database\TableName;
 use CodeIgniter\Exceptions\InvalidArgumentException;
 use Config\Database;
@@ -238,19 +237,16 @@ class ShowTableInfo extends BaseCommand
         $rowId = 0;
 
         foreach ($tables as $tableName) {
-            try {
-                $table  = $this->db->protectIdentifiers($tableName);
-                $result = $this->db->query("SELECT * FROM {$table}");
-            } catch (DatabaseException $e) {
-                // Table may have been dropped after listTables() (parallel workers).
-                if (! $this->isMissingTableException($e)) {
-                    throw $e;
-                }
-
-                CLI::error("Unable to read table \"{$tableName}\": " . $e->getMessage());
+            // Re-check without the listTables() cache: another process may have
+            // dropped the table since the list was built (e.g. parallel tests).
+            if (! $this->db->tableExists($tableName, false)) {
+                CLI::error("Unable to read table \"{$tableName}\": table does not exist.");
 
                 continue;
             }
+
+            $table  = $this->db->protectIdentifiers($tableName);
+            $result = $this->db->query("SELECT * FROM {$table}");
 
             if ($result === false) {
                 CLI::error("Unable to read table \"{$tableName}\".");
@@ -273,18 +269,6 @@ class ShowTableInfo extends BaseCommand
         }
 
         return $this->tbody;
-    }
-
-    private function isMissingTableException(DatabaseException $exception): bool
-    {
-        $message = strtolower($exception->getMessage());
-
-        return str_contains($message, "doesn't exist")
-            || str_contains($message, 'does not exist')
-            || str_contains($message, 'no such table')
-            || str_contains($message, 'invalid object name')
-            || str_contains($message, 'undefined table')
-            || str_contains($message, 'base table or view not found');
     }
 
     /**
